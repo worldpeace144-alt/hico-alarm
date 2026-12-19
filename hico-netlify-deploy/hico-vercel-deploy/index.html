@@ -6908,12 +6908,30 @@ function resolveTimeZone(query) {
         const sWork = countStars("事業運勢|工作運勢");
         const sMoney = countStars("財運運勢");
         if (!overallText) return null;
+        let luckyNum = "";
+        let luckyColor = "";
+        let luckyTime = "";
+        let luckySign = "";
+        const luckyBox = doc.querySelector(".TODAY_LUCKY");
+        if (luckyBox) {
+          const h4s = [...luckyBox.querySelectorAll("h4")].map((el) => el.textContent.replace(/\s+/g, " ").trim()).filter(Boolean);
+          if (h4s.length >= 2) {
+            if (/^\d{1,2}$/.test(h4s[0])) luckyNum = h4s[0];
+            if (h4s[1] && h4s[1].length <= 10) luckyColor = h4s[1];
+          }
+          if (h4s.length >= 4 && /\d{1,2}:\d{2}/.test(h4s[3])) luckyTime = h4s[3];
+          if (h4s.length >= 5 && /座$/.test(h4s[4])) luckySign = h4s[4];
+        }
         return {
           text: overallText,
           overall: sOverall,
           love: sLove ? sLove * 20 : null,
           work: sWork ? sWork * 20 : null,
           money: sMoney ? sMoney * 20 : null,
+          luckyNum,
+          luckyColor,
+          luckyTime,
+          luckySign,
         };
       } catch {
         return null;
@@ -6924,7 +6942,7 @@ function resolveTimeZone(query) {
       const iAstro = CLICK108_IDX[z.id];
       if (iAstro === undefined) return null;
       const dateStr = period === "tomorrow" ? getDateOffsetStr(1) : getDateOffsetStr(0);
-      const cacheKey = `c108_${period}_${dateStr}_${z.id}`;
+      const cacheKey = `c108v4_${period}_${dateStr}_${z.id}`;
       if (zLiveCache.has(cacheKey)) return zLiveCache.get(cacheKey);
       try {
         const ls = localStorage.getItem(cacheKey);
@@ -6944,7 +6962,7 @@ function resolveTimeZone(query) {
         if (fnRes.ok) {
           const json = await fnRes.json();
           if (json && json.ok && json.text) {
-            const parsed = { text: json.text, overall: json.overall, love: json.love, work: json.work, money: json.money, sourceUrl: json.sourceUrl || sourceUrl };
+            const parsed = { text: json.text, overall: json.overall, love: json.love, work: json.work, money: json.money, luckyNum: json.luckyNum || "", luckyColor: json.luckyColor || "", luckyTime: json.luckyTime || "", luckySign: json.luckySign || "", sourceUrl: json.sourceUrl || sourceUrl };
             zLiveCache.set(cacheKey, parsed);
             try { localStorage.setItem(cacheKey, JSON.stringify(parsed)); } catch {}
             return parsed;
@@ -6996,9 +7014,11 @@ function resolveTimeZone(query) {
           <div class="z-bar-row" data-score="${r.work}"><span>${lblWork}</span><div class="z-bar" role="progressbar" aria-label="${lblWork}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i style="width:0%"></i></div><b>0</b></div>
           <div class="z-bar-row" data-score="${r.money}"><span>${lblMoney}</span><div class="z-bar" role="progressbar" aria-label="${lblMoney}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i style="width:0%"></i></div><b>0</b></div>
         </div>
-        <div class="z-lucky">
-          <span class="z-pill">${lblColor}</span>
-          <span class="z-pill">${lblNum}</span>
+        <div class="z-lucky" style="flex-wrap:wrap;gap:6px">
+          <span class="z-pill" id="zColorEl">${lblColor}</span>
+          <span class="z-pill" id="zNumEl">${lblNum}</span>
+          <span class="z-pill" id="zTimeEl" style="display:none"></span>
+          <span class="z-pill" id="zSignEl" style="display:none"></span>
         </div>
         <div class="z-tip" id="zTipEl">${tipMain}</div>
       `;
@@ -7033,12 +7053,26 @@ function resolveTimeZone(query) {
         if (tipEl) tipEl.textContent = data.text;
         if (badge) badge.textContent = `${dateStr} ${pLabels[curPeriod]}`;
         if (starsEl && data.overall) starsEl.textContent = "★".repeat(data.overall) + "☆".repeat(5 - data.overall);
+        const colorEl = card.querySelector("#zColorEl");
+        const numEl = card.querySelector("#zNumEl");
+        if (colorEl && data.luckyColor) colorEl.textContent = isEn ? `Lucky Color ${data.luckyColor}` : `幸運色 ${data.luckyColor}`;
+        if (numEl && data.luckyNum) numEl.textContent = isEn ? `Lucky # ${data.luckyNum}` : `幸運數 ${data.luckyNum}`;
+        const timeEl = card.querySelector("#zTimeEl");
+        const signEl = card.querySelector("#zSignEl");
+        if (timeEl && data.luckyTime) {
+          timeEl.textContent = isEn ? `Lucky Time ${data.luckyTime}` : `今日吉時 ${data.luckyTime}`;
+          timeEl.style.display = "";
+        }
+        if (signEl && data.luckySign) {
+          signEl.textContent = isEn ? `Lucky Sign ${data.luckySign}` : `幸運星座 ${data.luckySign}`;
+          signEl.style.display = "";
+        }
         if (data.love || data.work || data.money) {
           const rows = card.querySelectorAll(".z-bar-row");
           if (rows[0] && data.love) rows[0].dataset.score = String(data.love);
           if (rows[1] && data.work) rows[1].dataset.score = String(data.work);
           if (rows[2] && data.money) rows[2].dataset.score = String(data.money);
-          animateReadingBars(false);
+          animateReadingBars(true);
         }
       });
     }

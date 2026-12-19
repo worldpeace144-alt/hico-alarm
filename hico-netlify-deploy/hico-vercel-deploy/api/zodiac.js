@@ -17,9 +17,67 @@ function stripTags(html) {
   return decodeHtml(html.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
-function parseClick108(html) {
-  const mBox = html.match(/<div[^>]*class=["'][^"']*TODAY_CONTENT[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
-  const sectionHtml = mBox ? mBox[1] : html;
+function parseLucky(html) {
+  let luckyNum = "";
+  let luckyColor = "";
+  let luckyTime = "";
+  let luckySign = "";
+
+  // 1) 優先抓 .TODAY_LUCKY 區塊內的 <h4>（順序：幸運數字、幸運顏色、開運方位、今日吉時、幸運星座）
+  const mLucky = html.match(/<div[^>]*class=["'][^"']*TODAY_LUCKY[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/div>/i)
+    || html.match(/<div[^>]*class=["'][^"']*TODAY_LUCKY[^"']*["'][^>]*>([\s\S]{0,2800})/i);
+  if (mLucky && mLucky[1]) {
+    const h4s = [...mLucky[1].matchAll(/<h4[^>]*>([\s\S]*?)<\/h4>/gi)]
+      .map((m) => stripTags(m[1]))
+      .filter(Boolean);
+    if (h4s.length >= 2) {
+      if (/^\d{1,2}$/.test(h4s[0])) luckyNum = h4s[0];
+      if (h4s[1] && h4s[1].length <= 10) luckyColor = h4s[1];
+    }
+    if (h4s.length >= 4 && /\d{1,2}:\d{2}/.test(h4s[3])) {
+      luckyTime = h4s[3];
+    }
+    if (h4s.length >= 5 && /座$/.test(h4s[4])) {
+      luckySign = h4s[4];
+    }
+  }
+
+  // 2) 文字關鍵字備援
+  const fullPlain = stripTags(
+    html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "")
+  );
+  if (!luckyNum) {
+    const mN = fullPlain.match(/幸運數字[^0-9]{0,16}(\d{1,2})/);
+    if (mN) luckyNum = mN[1];
+  }
+  if (!luckyColor) {
+    const mC = fullPlain.match(/幸運顏?色[：:\s]*([\u4e00-\u9fff]{1,6}(?:色|紫|藍|紅|黃|綠|白|黑|灰|橘|橙|粉|棕|金|銀)?)/);
+    if (mC && !/^(數字|方位|星座|吉時)$/.test(mC[1])) luckyColor = mC[1];
+  }
+  if (!luckyTime) {
+    const mT = fullPlain.match(/今日吉時[：:\s]*(\d{1,2}:\d{2}\s*[-~～]\s*\d{1,2}:\d{2}\s*(?:am|pm|AM|PM)?)/);
+    if (mT) luckyTime = mT[1].replace(/\s+/g, "");
+  }
+  if (!luckySign) {
+    const mS = fullPlain.match(/幸運星座[：:\s]*([\u4e00-\u9fff]{2,3}座)/);
+    if (mS) luckySign = mS[1];
+  }
+
+  return { luckyNum, luckyColor, luckyTime, luckySign };
+}
+
+function extractPeriodSection(html, period) {
+  // 依週期標題切出對應區塊：「今日XX座解析」「本周XX座解析」「本月XX座解析」
+  const targetPrefix = period === "week" ? "本[周週]" : period === "month" ? "本月" : "(?:今日|明日)";
+  const reHeading = new RegExp(`(${targetPrefix}[\\u4e00-\\u9fff]{2,3}座解析[\\s\\S]*?)(?=(?:今日|明日|本[周週]|本月)[\\u4e00-\\u9fff]{2,3}座解析|</div>\\s*</div>|$)`, "i");
+  const mSec = html.match(reHeading);
+  if (mSec && mSec[1]) {
+    return mSec[1];
+  }
+  return null;
+}
+
+function parseSectionData(sectionHtml, fullHtml) {
   const plain = stripTags(sectionHtml);
 
   // 抓取「整體運勢」評語段落
@@ -45,6 +103,7 @@ function parseClick108(html) {
   const loveStars = countStars("愛情運勢");
   const workStars = countStars("事業運勢|工作運勢");
   const moneyStars = countStars("財運運勢");
+  const { luckyNum, luckyColor, luckyTime, luckySign } = parseLucky(fullHtml);
 
   return {
     text: overallText,
@@ -52,7 +111,37 @@ function parseClick108(html) {
     love: loveStars !== null ? loveStars * 20 : null,
     work: workStars !== null ? workStars * 20 : null,
     money: moneyStars !== null ? moneyStars * 20 : null,
+    luckyNum,
+    luckyColor,
+    luckyTime,
+    luckySign,
   };
+}
+
+function parseClick108(html, period) {
+  // 1) 優先依「今日/本周/本月XX座解析」精準切塊，避免誤抓到今日內容
+  const targeted = extractPeriodSection(html, period);
+  if (targeted) {
+    const parsed = parseSectionData(targeted, html);
+    if (parsed.text) return parsed;
+  }
+
+  // 2) 若頁面是獨立週/月頁，直接取 .TODAY_CONTENT
+  const mBox = html.match(/<div[^>]*class=["'][^"']*TODAY_CONTENT[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
+  const sectionHtml = mBox ? mBox[1] : html;
+  return parseSectionData(sectionHtml, html);
+}
+
+async function fetchHtml(url) {
+  const response = await fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+      "Accept-Language": "zh-TW,zh;q=0.9",
+    },
+  });
+  if (!response.ok) return { ok: false, status: response.status, html: "" };
+  const html = await response.text();
+  return { ok: true, status: response.status, html };
 }
 
 module.exports = async (req, res) => {
@@ -76,31 +165,60 @@ module.exports = async (req, res) => {
   const fallbackDate = `${twNow.getUTCFullYear()}-${String(twNow.getUTCMonth() + 1).padStart(2, "0")}-${String(twNow.getUTCDate()).padStart(2, "0")}`;
   const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : fallbackDate;
 
-  const page = period === "week"
-    ? `weekly_${iAstro}.php`
+  const dailyUrl = `https://astro.click108.com.tw/daily_${iAstro}.php?iAcDay=${dateStr}&iAstro=${iAstro}`;
+  const candidateUrls = period === "week"
+    ? [
+        `https://astro.click108.com.tw/weekly_${iAstro}.php?iAcDay=${dateStr}&iType=1&iAstro=${iAstro}`,
+        `https://astro.click108.com.tw/weekly_${iAstro}.php?iAcDay=${dateStr}&iAstro=${iAstro}`,
+        dailyUrl,
+      ]
     : period === "month"
-      ? `monthly_${iAstro}.php`
-      : `daily_${iAstro}.php`;
+      ? [
+          `https://astro.click108.com.tw/monthly_${iAstro}.php?iAcDay=${dateStr}&iType=2&iAstro=${iAstro}`,
+          `https://astro.click108.com.tw/monthly_${iAstro}.php?iAcDay=${dateStr}&iAstro=${iAstro}`,
+          dailyUrl,
+        ]
+      : [dailyUrl];
 
-  const sourceUrl = `https://astro.click108.com.tw/${page}?iAcDay=${dateStr}&iAstro=${iAstro}`;
+  let lastStatus = 502;
+  let lastUrl = candidateUrls[0];
 
   try {
-    const response = await fetch(sourceUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "zh-TW,zh;q=0.9",
-      },
-    });
-    if (!response.ok) {
-      return res.status(502).json({ ok: false, status: response.status, sourceUrl });
+    for (const url of candidateUrls) {
+      lastUrl = url;
+      const result = await fetchHtml(url);
+      if (!result.ok) {
+        lastStatus = result.status;
+        continue;
+      }
+      // 對於 week / month：如果抓取的頁面只包含「今日XX座解析」而沒有「本周/本月」，繼續試下一個網址
+      if (period === "week" || period === "month") {
+        const targeted = extractPeriodSection(result.html, period);
+        if (targeted) {
+          const parsed = parseSectionData(targeted, result.html);
+          if (parsed.text) {
+            return res.status(200).json({ ok: true, date: dateStr, period, sign, sourceUrl: url, ...parsed });
+          }
+        }
+        // 如果是 dailyUrl 仍沒找到 week/month 區塊，不要誤回傳今日內容
+        if (url === dailyUrl) continue;
+        // 獨立 weekly_/monthly_ 頁本身若無標題前綴，再以 .TODAY_CONTENT 解析，且排除與今日重複的標籤
+        const mHasTodayTitle = /今日[\u4e00-\u9fff]{2,3}座解析/i.test(result.html);
+        if (!mHasTodayTitle) {
+          const parsed = parseClick108(result.html, period);
+          if (parsed.text) {
+            return res.status(200).json({ ok: true, date: dateStr, period, sign, sourceUrl: url, ...parsed });
+          }
+        }
+      } else {
+        const parsed = parseClick108(result.html, period);
+        if (parsed.text) {
+          return res.status(200).json({ ok: true, date: dateStr, period, sign, sourceUrl: url, ...parsed });
+        }
+      }
     }
-    const html = await response.text();
-    const parsed = parseClick108(html);
-    if (!parsed.text) {
-      return res.status(502).json({ ok: false, error: "parse failed", sourceUrl });
-    }
-    return res.status(200).json({ ok: true, date: dateStr, period, sign, sourceUrl, ...parsed });
+    return res.status(502).json({ ok: false, status: lastStatus, error: `no matching ${period} section`, sourceUrl: lastUrl });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: String(err), sourceUrl });
+    return res.status(500).json({ ok: false, error: String(err), sourceUrl: lastUrl });
   }
 };

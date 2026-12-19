@@ -1,6 +1,16 @@
 {
   "rewrites": [
-    { "source": "/.netlify/functions/zodiac", "destination": "/api/zodiac" },
-    { "source": "/.netlify/functions/weather", "destination": "/api/weather" }
+    {
+      "source": "/.netlify/functions/zodiac",
+      "destination": "/api/zodiac"
+    },
+    {
+      "source": "/.netlify/functions/weather",
+      "destination": "/api/weather"
+    },
+    {
+      "source": "/.netlify/functions/food",
+      "destination": "/api/food"
+    }
   ]
 }
